@@ -37,6 +37,15 @@ class VectorTest(unittest.TestCase):
         merged = seekrit.materialize(VECTORS["resolve"], key)
         self.assertEqual(merged, VECTORS["expectedManagedValues"])
 
+    def test_mixed_grants_and_recipient_binding(self):
+        mixed = json.loads((Path(__file__).parent.parent / "testdata/ml-kem-1024.json").read_text())
+        key = seekrit.TokenKey.parse(mixed["token"])
+        self.assertEqual(seekrit.materialize(mixed["resolve"], key)["RESULT"],
+                         "postgres://group/db|from-mlkem-branch")
+        mixed["resolve"]["scope"]["orgId"] += "x"
+        with self.assertRaises(SeekritCryptoError):
+            seekrit.materialize(mixed["resolve"], key)
+
     def test_app_layer_wins_over_group(self):
         key = seekrit.TokenKey.parse(VECTORS["token"])
         merged = seekrit.materialize(VECTORS["resolve"], key)

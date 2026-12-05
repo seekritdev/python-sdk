@@ -36,9 +36,10 @@ class _ClientConfig:
         self._interpolate = interpolate
 
     def _resolve_url(self) -> str:
-        query = urlencode(
-            [("with", f"{g}:{e}") for g, e in sorted(self._overrides.items())]
-        )
+        params = [("with", f"{g}:{e}") for g, e in sorted(self._overrides.items())]
+        if self._key.supports_mlkem:
+            params.append(("grants", "ml-kem-1024"))
+        query = urlencode(params)
         return self._api_url + "/v1/resolve" + ("?" + query if query else "")
 
     @staticmethod

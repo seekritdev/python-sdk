@@ -29,6 +29,9 @@ SDK = Path(__file__).resolve().parents[2]
 VECTORS = json.loads((SDK / "testdata/vectors.json").read_text())
 
 
+PQ = json.loads((SDK / "testdata/ml-kem-1024.json").read_text())
+
+
 class Fixture(BaseHTTPRequestHandler):
     redirected = 0
     encoded_overrides = 0
@@ -47,6 +50,18 @@ class Fixture(BaseHTTPRequestHandler):
             type(self).encoded_overrides += 1
 
         status, body = 200, copy.deepcopy(VECTORS["resolve"])
+        if url.path.split("/")[1].startswith("pq"):
+            if parse_qs(url.query).get("grants") != ["ml-kem-1024"]:
+                self.send_error(409)
+                return
+            body = copy.deepcopy(PQ["resolve"])
+            layer = body["layers"][-1]
+            if url.path == "/pq-wrong-recipient/v1/resolve":
+                layer["recipient"]["principalId"] += "x"
+            if url.path == "/pq-wrong-generation/v1/resolve":
+                layer["keyGeneration"] = body["layers"][1]["keyGeneration"]
+            if url.path == "/pq-swapped-name/v1/resolve":
+                layer["secrets"][0]["name"] += "_SWAPPED"
         if url.path == "/redirect/v1/resolve":
             self.send_response(302)
             self.send_header("location", "/must-not-follow/v1/resolve")
@@ -76,13 +91,65 @@ class Fixture(BaseHTTPRequestHandler):
             pass  # The client aborted a timed-out body, as required.
 
 
+def run_worker(project, env):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    with (project / "worker.log").open("w+") as log:
+        process = subprocess.Popen(
+            ["pywrangler", "dev", "--ip", "127.0.0.1", "--port", str(port)],
+            cwd=project,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 180
+        try:
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError(
+                        "Pywrangler exited before the Worker was ready"
+                    )
+                try:
+                    with urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/", timeout=15
+                    ) as reply:
+                        result = json.load(reply)
+                    assert len(result["passed"]) == 10, result
+                    assert Fixture.redirected == 0, (
+                        "token-bearing redirect was followed"
+                    )
+                    assert Fixture.encoded_overrides == 1, (
+                        "override was not transmitted correctly"
+                    )
+                    print(
+                        "Local Python Worker passed: "
+                        + ", ".join(result["passed"])
+                    )
+                    return
+                except urllib.error.HTTPError as exc:
+                    print(exc.read().decode(errors="replace"))
+                    raise
+                except (urllib.error.URLError, TimeoutError):
+                    time.sleep(0.5)
+            raise RuntimeError("Timed out waiting for the local Python Worker")
+        except Exception:
+            log.seek(0)
+            print(log.read())  # Contains only public test fixtures.
+            raise
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.wait(timeout=15)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--wrangler", type=Path)
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    process = None
     try:
         with tempfile.TemporaryDirectory(prefix="seekrit-python-worker-") as directory:
             project = Path(directory)
@@ -102,7 +169,7 @@ def main():
             config = json.loads((example / "wrangler.jsonc").read_text())
             config.pop("secrets")
             config["vars"] = {"FIXTURE_URL": f"http://127.0.0.1:{server.server_port}"}
-            (project / "wrangler.jsonc").write_text(json.dumps(config))
+            (project / ".dev.vars").write_text("SEEKRIT_TOKEN=" + PQ["token"] + "\n")
 
             env = dict(os.environ, WRANGLER_SEND_METRICS="false")
             env["XDG_CONFIG_HOME"] = str(project / ".config")
@@ -122,56 +189,13 @@ def main():
                     check=True,
                 )
 
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1", 0))
-                port = sock.getsockname()[1]
-            with (project / "worker.log").open("w+") as log:
-                process = subprocess.Popen(
-                    ["pywrangler", "dev", "--ip", "127.0.0.1", "--port", str(port)],
-                    cwd=project,
-                    env=env,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-                deadline = time.monotonic() + 180
-                try:
-                    while time.monotonic() < deadline:
-                        if process.poll() is not None:
-                            raise RuntimeError(
-                                "Pywrangler exited before the Worker was ready"
-                            )
-                        try:
-                            with urllib.request.urlopen(
-                                f"http://127.0.0.1:{port}/", timeout=15
-                            ) as reply:
-                                result = json.load(reply)
-                            assert len(result["passed"]) == 9, result
-                            assert Fixture.redirected == 0, (
-                                "token-bearing redirect was followed"
-                            )
-                            assert Fixture.encoded_overrides == 1, (
-                                "override was not transmitted correctly"
-                            )
-                            print(
-                                "Local Python Worker passed: "
-                                + ", ".join(result["passed"])
-                            )
-                            return
-                        except urllib.error.HTTPError as exc:
-                            print(exc.read().decode(errors="replace"))
-                            raise
-                        except (urllib.error.URLError, TimeoutError):
-                            time.sleep(0.5)
-                    raise RuntimeError("Timed out waiting for the local Python Worker")
-                except Exception:
-                    log.seek(0)
-                    print(log.read())  # Contains only public test fixtures.
-                    raise
-                finally:
-                    if process.poll() is None:
-                        os.killpg(process.pid, signal.SIGTERM)
-                        process.wait(timeout=15)
+            for native in (False, True):
+                config["vars"]["EXPECT_NATIVE"] = "yes" if native else "no"
+                if native:
+                    config["compatibility_flags"].append("webcrypto_modern_algorithms")
+                (project / "wrangler.jsonc").write_text(json.dumps(config))
+                Fixture.encoded_overrides = 0
+                run_worker(project, env)
     finally:
         server.shutdown()
         server.server_close()

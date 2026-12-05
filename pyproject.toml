@@ -17,7 +17,7 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Topic :: Security :: Cryptography",
 ]
-dependencies = ["cryptography>=41"]
+dependencies = ["cryptography>=47"]
 
 [project.optional-dependencies]
 # `seekrit.transport` — the httpx transports that substitute

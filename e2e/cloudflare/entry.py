@@ -1,6 +1,8 @@
 """Runs inside workerd, against a host fixture server holding only test vectors."""
 
-from seekrit import SeekritApiError, SeekritCryptoError, SeekritError
+from unittest.mock import patch
+
+from seekrit import SeekritApiError, SeekritCryptoError, SeekritError, _crypto, _pyodide_reader, _worker_crypto
 from seekrit.cloudflare import AsyncClient
 from vectors import VECTORS
 from workers import Response, WorkerEntrypoint
@@ -22,6 +24,34 @@ class Default(WorkerEntrypoint):
         raw = await client(interpolate=False).resolve()
         assert raw["REFERENCING"] == "url=${DATABASE_URL};shared=${SHARED}"
         passed = ["golden vectors", "encoded overrides", "get", "literal references"]
+
+        def upgraded(path):
+            return AsyncClient(token=self.env.SEEKRIT_TOKEN, api_url=f"{self.env.FIXTURE_URL}/{path}")
+
+        native = self.env.EXPECT_NATIVE == "yes"
+        with patch.object(_worker_crypto, "_native_keys", wraps=_worker_crypto._native_keys) as web_crypto, \
+             patch.object(_pyodide_reader, "unwrap_grants", wraps=_pyodide_reader.unwrap_grants) as wasm, \
+             patch.object(_crypto, "decrypt_secret", wraps=_crypto.decrypt_secret) as decrypt:
+            assert await upgraded("ok").resolve() == VECTORS["expectedManagedValues"]
+            web_crypto.assert_not_awaited()
+            wasm.assert_not_called()
+            decrypt.reset_mock()
+            assert (await upgraded("pq").resolve())["RESULT"] == "postgres://group/db|from-mlkem-branch"
+            assert decrypt.call_count == 6  # group, app and branch values all opened by the SDK
+            assert web_crypto.await_count == int(native) and wasm.call_count == int(not native)
+            grants = (web_crypto if native else wasm).call_args.args[-1]
+            assert len(grants) == 2
+            assert all(set(g) == {"keyGeneration", "environmentId", "recipient", "wrappedDek"} for g in grants)
+            for path in ("pq-wrong-recipient", "pq-wrong-generation", "pq-swapped-name"):
+                try:
+                    await upgraded(path).resolve()
+                except SeekritCryptoError:
+                    pass
+                else:
+                    raise AssertionError(f"{path} was accepted")
+            if native:
+                wasm.assert_not_called()
+        passed.append("mixed grants via " + ("native Web Crypto" if native else "Wasm"))
 
         for path, error_type in [
             ("unauthorized", SeekritApiError),

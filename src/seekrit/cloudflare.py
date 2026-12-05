@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from typing import Dict, Optional
 
 from ._client_config import _ClientConfig
@@ -38,9 +39,11 @@ class AsyncClient(_ClientConfig):
 
     async def resolve(self) -> Dict[str, str]:
         """Fetch, decrypt, and merge; fail closed on any fetch/decrypt error."""
-        return materialize(
-            await self._fetch(), self._key, interpolate=self._interpolate
-        )
+        response = await self._fetch()
+        if sys.platform == "emscripten" and self._key.supports_mlkem:
+            from ._worker_crypto import materialize_worker
+            return await materialize_worker(response, self._key, self._interpolate)
+        return materialize(response, self._key, interpolate=self._interpolate)
 
     async def get(self, name: str, default: Optional[str] = None) -> Optional[str]:
         """Resolve and return a single secret, or ``default`` when absent."""
