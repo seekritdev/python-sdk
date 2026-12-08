@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/mileszim/seekrit/compare/sdk-python-v0.16.0...sdk-python-v0.16.1) (2026-12-08)
+
+
+### Dependencies
+
+* **deps:** bump the rust group across 8 directories with 9 updates ([#756](https://github.com/mileszim/seekrit/issues/756)) ([d4aef1a](https://github.com/mileszim/seekrit/commit/d4aef1a9e76ff2713bf76ce897a4b04ac9ce0e71))
+
 ## [0.16.0](https://github.com/mileszim/seekrit/compare/sdk-python-v0.15.0...sdk-python-v0.16.0) (2026-12-05)
 
 
