@@ -15,7 +15,7 @@ ever returns ciphertext; decryption happens in your process.
 pip install seekrit
 ```
 
-Requires Python 3.9+. The only dependency is [`cryptography`](https://cryptography.io).
+Requires Python 3.11+. The only dependency is [`cryptography`](https://cryptography.io).
 
 ## Usage
 
