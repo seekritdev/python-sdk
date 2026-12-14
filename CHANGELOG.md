@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.17.0](https://github.com/mileszim/seekrit/compare/sdk-python-v0.16.1...sdk-python-v0.17.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* the JS SDK requires Node 22+, the Ruby SDK Ruby 3.3+, the Python SDK Python 3.11+, and the Elixir SDK OTP 27+.
+
+### Continuous Integration
+
+* fix recurring workflow failures; drop end-of-life SDK runtimes ([#811](https://github.com/mileszim/seekrit/issues/811)) ([084914f](https://github.com/mileszim/seekrit/commit/084914f8a6cb6a66ec52854a50da54800318ac78))
+
 ## [0.16.1](https://github.com/mileszim/seekrit/compare/sdk-python-v0.16.0...sdk-python-v0.16.1) (2026-12-08)
 
 
